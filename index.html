@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>重力 N体シミュレーター</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  canvas { cursor: crosshair; display: block; touch-action: none; }
+  canvas.dragging { cursor: grabbing; }
+  input[type=range] { accent-color: #818cf8; cursor: pointer; }
+  .btn-active { background: #4f46e5 !important; }
+  #energy-canvas { display: block; }
+  .body-badge { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+</style>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+<div class="max-w-5xl mx-auto px-3 py-4">
+  <div class="text-center mb-4">
+    <h1 class="text-2xl font-bold text-indigo-400 mb-1">重力 N体シミュレーター</h1>
+    <p class="text-gray-400 text-sm">クリックで天体を配置 ／ ドラッグで初速ベクトルを設定</p>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-4 gap-3">
+    <!-- Canvas -->
+    <div class="lg:col-span-3 space-y-2">
+      <div class="bg-gray-900 rounded-xl border border-gray-700 overflow-hidden relative">
+        <canvas id="sim-canvas" width="700" height="500" class="w-full" aria-label="N体シミュレーター"></canvas>
+        <!-- Overlay UI -->
+        <div class="absolute top-2 left-2 flex gap-2 flex-wrap">
+          <span id="fps-display" class="text-xs bg-black/60 px-2 py-1 rounded text-green-400 font-mono">FPS: --</span>
+          <span id="body-count" class="text-xs bg-black/60 px-2 py-1 rounded text-gray-300 font-mono">天体: 0</span>
+          <span id="mode-indicator" class="text-xs bg-black/60 px-2 py-1 rounded text-yellow-300 font-mono">📍 配置モード</span>
+        </div>
+        <div id="velocity-hint" class="absolute bottom-2 left-2 text-xs bg-black/70 px-2 py-1 rounded text-gray-300 hidden">
+          ドラッグして初速を設定 → 放すと配置
+        </div>
+      </div>
+
+      <!-- Energy Graph -->
+      <div class="bg-gray-900 rounded-xl border border-gray-700 p-2">
+        <div class="flex justify-between items-center mb-1">
+          <span class="text-xs text-gray-400">エネルギー保存グラフ（青:運動 ｜ 緑:位置 ｜ 黄:合計）</span>
+          <button id="clear-graph-btn" class="text-xs text-gray-500 hover:text-gray-300" aria-label="グラフをクリア">クリア</button>
+        </div>
+        <canvas id="energy-canvas" width="680" height="80" class="w-full bg-gray-800 rounded" aria-label="エネルギーグラフ"></canvas>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="space-y-3">
+      <!-- Presets -->
+      <div class="bg-gray-900 rounded-xl p-3 border border-gray-700">
+        <div class="text-xs text-gray-400 mb-2">プリセット</div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button class="preset-btn text-xs bg-gray-800 hover:bg-indigo-800 border border-gray-600 px-2 py-1.5 rounded-lg transition-colors" data-preset="earth-moon" aria-label="月-地球プリセット">🌍 月-地球</button>
+          <button class="preset-btn text-xs bg-gray-800 hover:bg-indigo-800 border border-gray-600 px-2 py-1.5 rounded-lg transition-colors" data-preset="chaos3" aria-label="3体混沌プリセット">🌀 3体(混沌)</button>
+          <button class="preset-btn text-xs bg-gray-800 hover:bg-indigo-800 border border-gray-600 px-2 py-1.5 rounded-lg transition-colors" data-preset="solar" aria-label="太陽系プリセット">☀ 太陽系4</button>
+          <button class="preset-btn text-xs bg-gray-800 hover:bg-indigo-800 border border-gray-600 px-2 py-1.5 rounded-lg transition-colors" data-preset="binary" aria-label="連星プリセット">⭐ 連星</button>
+        </div>
+      </div>
+
+      <!-- Simulation Controls -->
+      <div class="bg-gray-900 rounded-xl p-3 border border-gray-700 space-y-2">
+        <div class="text-xs text-gray-400 mb-1">シミュレーション</div>
+        <div class="flex gap-1.5">
+          <button id="pause-btn" class="flex-1 text-xs bg-indigo-700 hover:bg-indigo-600 text-white px-2 py-2 rounded-lg font-semibold" aria-label="一時停止">⏸ 停止</button>
+          <button id="reset-btn" class="flex-1 text-xs bg-gray-700 hover:bg-gray-600 text-white px-2 py-2 rounded-lg" aria-label="リセット">🔄 リセット</button>
+        </div>
+        <div class="flex gap-1">
+          <span class="text-xs text-gray-400 mr-1 self-center">速度:</span>
+          <button class="speed-btn text-xs bg-gray-800 hover:bg-indigo-800 border border-gray-600 px-2 py-1 rounded" data-speed="0.5">×½</button>
+          <button class="speed-btn text-xs bg-indigo-800 border border-indigo-600 px-2 py-1 rounded btn-active" data-speed="1">×1</button>
+          <button class="speed-btn text-xs bg-gray-800 hover:bg-indigo-800 border border-gray-600 px-2 py-1 rounded" data-speed="2">×2</button>
+          <button class="speed-btn text-xs bg-gray-800 hover:bg-indigo-800 border border-gray-600 px-2 py-1 rounded" data-speed="5">×5</button>
+        </div>
+      </div>
+
+      <!-- Parameters -->
+      <div class="bg-gray-900 rounded-xl p-3 border border-gray-700 space-y-2">
+        <div class="text-xs text-gray-400 mb-1">パラメータ</div>
+        <div>
+          <div class="flex justify-between mb-0.5">
+            <label class="text-xs text-gray-400">G定数</label>
+            <span id="g-val" class="text-xs font-mono text-indigo-400">1.0</span>
+          </div>
+          <input type="range" id="g-slider" min="0.1" max="5" step="0.1" value="1" class="w-full h-1.5 rounded bg-gray-700" aria-label="重力定数">
+        </div>
+        <div>
+          <div class="flex justify-between mb-0.5">
+            <label class="text-xs text-gray-400">新天体の質量</label>
+            <span id="mass-val" class="text-xs font-mono text-indigo-400">1.0</span>
+          </div>
+          <input type="range" id="mass-slider" min="0.1" max="10" step="0.1" value="1" class="w-full h-1.5 rounded bg-gray-700" aria-label="質量">
+        </div>
+        <div>
+          <div class="flex justify-between mb-0.5">
+            <label class="text-xs text-gray-400">トレイル長</label>
+            <span id="trail-val" class="text-xs font-mono text-indigo-400">200</span>
+          </div>
+          <input type="range" id="trail-slider" min="20" max="500" step="20" value="200" class="w-full h-1.5 rounded bg-gray-700" aria-label="トレイル長">
+        </div>
+        <label class="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
+          <input type="checkbox" id="merge-toggle" checked class="w-3 h-3 accent-indigo-500">
+          衝突・合体処理
+        </label>
+        <label class="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
+          <input type="checkbox" id="trail-toggle" checked class="w-3 h-3 accent-indigo-500">
+          軌道トレイル表示
+        </label>
+      </div>
+
+      <!-- Body List -->
+      <div class="bg-gray-900 rounded-xl p-3 border border-gray-700">
+        <div class="text-xs text-gray-400 mb-2">天体一覧 <span class="text-gray-600">(クリックで削除)</span></div>
+        <div id="body-list" class="space-y-1 max-h-32 overflow-y-auto text-xs"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ====== SIMULATION CORE ======
+const COLORS = ['#f87171','#fbbf24','#34d399','#60a5fa','#a78bfa','#f472b6','#fb923c','#a3e635','#38bdf8','#e879f9'];
+const TRAIL_ALPHA = 0.6;
+
+let sim = {
+  bodies: [],
+  paused: false,
+  speed: 1,
+  G: 1.0,
+  zoom: 1,
+  panX: 0, panY: 0,
+  trailLen: 200,
+  mergeEnabled: true,
+  trailEnabled: true,
+  nextId: 0,
+  colorIdx: 0
+};
+
+let dragging = null; // {x, y} start for velocity arrow
+let dragCurrent = null;
+let newBodyMass = 1.0;
+let lastTime = 0;
+let fps = 0;
+let frameCount = 0;
+let lastFpsTime = 0;
+const energyHistory = { ke: [], pe: [], total: [] };
+const ENERGY_POINTS = 200;
+
+const canvas = document.getElementById('sim-canvas');
+const ctx = canvas.getContext('2d');
+const eCanvas = document.getElementById('energy-canvas');
+const eCtx = eCanvas.getContext('2d');
+
+function getCanvasSize() {
+  return { w: canvas.width, h: canvas.height };
+}
+
+// Screen <-> World coords
+function toWorld(sx, sy) {
+  const r = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / r.width;
+  const scaleY = canvas.height / r.height;
+  return {
+    x: (sx * scaleX - canvas.width / 2 - sim.panX) / sim.zoom + canvas.width / 2,
+    y: (sy * scaleY - canvas.height / 2 - sim.panY) / sim.zoom + canvas.height / 2
+  };
+}
+
+function addBody(x, y, vx, vy, mass, name, color) {
+  const c = color || COLORS[sim.colorIdx % COLORS.length];
+  sim.colorIdx++;
+  sim.bodies.push({
+    id: sim.nextId++,
+    x, y, vx, vy,
+    mass,
+    r: Math.max(4, Math.cbrt(mass) * 6),
+    color: c,
+    trail: [],
+    name: name || `天体${sim.nextId}`
+  });
+  updateBodyList();
+}
+
+// Verlet integration
+function stepSimulation(dt) {
+  const bodies = sim.bodies;
+  const n = bodies.length;
+  if (n === 0) return;
+  const G = sim.G;
+
+  // Compute accelerations
+  for (let i = 0; i < n; i++) {
+    bodies[i].ax = 0;
+    bodies[i].ay = 0;
+  }
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const dx = bodies[j].x - bodies[i].x;
+      const dy = bodies[j].y - bodies[i].y;
+      const dist2 = dx * dx + dy * dy;
+      const dist = Math.sqrt(dist2);
+      const minDist = (bodies[i].r + bodies[j].r) * 0.8;
+      if (dist < minDist && sim.mergeEnabled) {
+        mergeBodies(i, j);
+        return; // restart after merge
+      }
+      const softDist = Math.max(dist, 15);
+      const force = G * bodies[i].mass * bodies[j].mass / (softDist * softDist);
+      const fx = force * dx / softDist;
+      const fy = force * dy / softDist;
+      bodies[i].ax += fx / bodies[i].mass;
+      bodies[i].ay += fy / bodies[i].mass;
+      bodies[j].ax -= fx / bodies[j].mass;
+      bodies[j].ay -= fy / bodies[j].mass;
+    }
+  }
+
+  // Update positions & velocities
+  for (let i = 0; i < n; i++) {
+    const b = bodies[i];
+    b.vx += b.ax * dt;
+    b.vy += b.ay * dt;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    // Trail
+    if (sim.trailEnabled) {
+      b.trail.push({ x: b.x, y: b.y });
+      if (b.trail.length > sim.trailLen) b.trail.shift();
+    }
+  }
+}
+
+function mergeBodies(i, j) {
+  const a = sim.bodies[i], b = sim.bodies[j];
+  const totalMass = a.mass + b.mass;
+  const nx = (a.x * a.mass + b.x * b.mass) / totalMass;
+  const ny = (a.y * a.mass + b.y * b.mass) / totalMass;
+  const nvx = (a.vx * a.mass + b.vx * b.mass) / totalMass;
+  const nvy = (a.vy * a.mass + b.vy * b.mass) / totalMass;
+  sim.bodies.splice(j, 1);
+  sim.bodies.splice(i, 1);
+  addBody(nx, ny, nvx, nvy, totalMass, a.name + '+' + b.name, a.color);
+  updateBodyList();
+}
+
+function computeEnergy() {
+  const bodies = sim.bodies;
+  let ke = 0, pe = 0;
+  for (let i = 0; i < bodies.length; i++) {
+    ke += 0.5 * bodies[i].mass * (bodies[i].vx ** 2 + bodies[i].vy ** 2);
+  }
+  for (let i = 0; i < bodies.length; i++) {
+    for (let j = i + 1; j < bodies.length; j++) {
+      const dx = bodies[j].x - bodies[i].x;
+      const dy = bodies[j].y - bodies[i].y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist > 1) pe -= sim.G * bodies[i].mass * bodies[j].mass / dist;
+    }
+  }
+  return { ke, pe, total: ke + pe };
+}
+
+// ====== RENDERING ======
+function render() {
+  const { w, h } = getCanvasSize();
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#030712';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.save();
+  ctx.translate(w / 2 + sim.panX, h / 2 + sim.panY);
+  ctx.scale(sim.zoom, sim.zoom);
+  ctx.translate(-w / 2, -h / 2);
+
+  // Stars background
+  ctx.save();
+  ctx.globalAlpha = 0.3;
+  for (let i = 0; i < 80; i++) {
+    const sx = ((i * 137 + 50) % w);
+    const sy = ((i * 79 + 30) % h);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(sx, sy, 1, 1);
+  }
+  ctx.restore();
+
+  // Trails
+  if (sim.trailEnabled) {
+    sim.bodies.forEach(b => {
+      if (b.trail.length < 2) return;
+      ctx.beginPath();
+      ctx.moveTo(b.trail[0].x, b.trail[0].y);
+      for (let t = 1; t < b.trail.length; t++) {
+        ctx.lineTo(b.trail[t].x, b.trail[t].y);
+      }
+      ctx.strokeStyle = b.color;
+      ctx.globalAlpha = 0.25;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  // Bodies
+  sim.bodies.forEach(b => {
+    // Glow
+    const grad = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r * 2);
+    grad.addColorStop(0, b.color + 'cc');
+    grad.addColorStop(0.4, b.color + '44');
+    grad.addColorStop(1, 'transparent');
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r * 2, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+    ctx.fillStyle = b.color;
+    ctx.fill();
+
+    // Label
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = `${Math.max(10, b.r * 0.7)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(b.name.length > 6 ? b.name.substring(0, 6) : b.name, b.x, b.y - b.r - 3);
+    ctx.textAlign = 'left';
+  });
+
+  // Velocity arrow while dragging
+  if (dragging && dragCurrent) {
+    const wStart = toWorld(dragging.sx, dragging.sy);
+    const wEnd = toWorld(dragCurrent.x, dragCurrent.y);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    ctx.moveTo(wStart.x, wStart.y);
+    ctx.lineTo(wEnd.x, wEnd.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Arrow head
+    const angle = Math.atan2(wEnd.y - wStart.y, wEnd.x - wStart.x);
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.moveTo(wEnd.x, wEnd.y);
+    ctx.lineTo(wEnd.x - 12 * Math.cos(angle - 0.4), wEnd.y - 12 * Math.sin(angle - 0.4));
+    ctx.lineTo(wEnd.x - 12 * Math.cos(angle + 0.4), wEnd.y - 12 * Math.sin(angle + 0.4));
+    ctx.closePath();
+    ctx.fill();
+
+    // Preview mass dot
+    const mp = toWorld(dragging.sx, dragging.sy);
+    ctx.beginPath();
+    ctx.arc(mp.x, mp.y, Math.max(4, Math.cbrt(newBodyMass) * 6), 0, Math.PI * 2);
+    ctx.fillStyle = COLORS[sim.colorIdx % COLORS.length];
+    ctx.globalAlpha = 0.6;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.restore();
+}
+
+function renderEnergy() {
+  const { ke, pe, total } = computeEnergy();
+  energyHistory.ke.push(ke);
+  energyHistory.pe.push(pe);
+  energyHistory.total.push(total);
+  if (energyHistory.ke.length > ENERGY_POINTS) {
+    energyHistory.ke.shift(); energyHistory.pe.shift(); energyHistory.total.shift();
+  }
+
+  const ew = eCanvas.width, eh = eCanvas.height;
+  eCtx.clearRect(0, 0, ew, eh);
+  eCtx.fillStyle = '#111827';
+  eCtx.fillRect(0, 0, ew, eh);
+
+  const allVals = [...energyHistory.ke, ...energyHistory.pe, ...energyHistory.total].filter(v => isFinite(v));
+  if (allVals.length === 0) return;
+  const minV = Math.min(...allVals);
+  const maxV = Math.max(...allVals);
+  const range = Math.max(1, maxV - minV);
+  const pad = 5;
+
+  function drawLine(data, color) {
+    if (data.length < 2) return;
+    eCtx.beginPath();
+    data.forEach((v, i) => {
+      const x = pad + (i / (ENERGY_POINTS - 1)) * (ew - pad * 2);
+      const y = eh - pad - ((v - minV) / range) * (eh - pad * 2);
+      i === 0 ? eCtx.moveTo(x, y) : eCtx.lineTo(x, y);
+    });
+    eCtx.strokeStyle = color;
+    eCtx.lineWidth = 1.5;
+    eCtx.stroke();
+  }
+
+  drawLine(energyHistory.ke, '#60a5fa');
+  drawLine(energyHistory.pe, '#4ade80');
+  drawLine(energyHistory.total, '#fbbf24');
+}
+
+// ====== GAME LOOP ======
+let energyTick = 0;
+function gameLoop(timestamp) {
+  const dt = Math.min((timestamp - lastTime) / 1000 * sim.speed, 0.05);
+  lastTime = timestamp;
+
+  // FPS
+  frameCount++;
+  if (timestamp - lastFpsTime >= 500) {
+    fps = Math.round(frameCount / ((timestamp - lastFpsTime) / 1000));
+    frameCount = 0;
+    lastFpsTime = timestamp;
+    document.getElementById('fps-display').textContent = `FPS: ${fps}`;
+  }
+
+  if (!sim.paused && sim.bodies.length > 0) {
+    const substeps = sim.speed >= 5 ? 4 : 2;
+    for (let s = 0; s < substeps; s++) {
+      stepSimulation(dt / substeps);
+    }
+    energyTick++;
+    if (energyTick % 3 === 0) renderEnergy();
+  }
+
+  render();
+  document.getElementById('body-count').textContent = `天体: ${sim.bodies.length}`;
+  requestAnimationFrame(gameLoop);
+}
+
+// ====== PRESETS ======
+const PRESETS = {
+  'earth-moon': () => {
+    clearBodies();
+    const cx = canvas.width / 2, cy = canvas.height / 2;
+    addBody(cx, cy, 0, 0, 50, '地球', '#3b82f6');
+    addBody(cx + 120, cy, 0, 2.8, 1, '月', '#94a3b8');
+  },
+  'chaos3': () => {
+    clearBodies();
+    const cx = canvas.width / 2, cy = canvas.height / 2;
+    addBody(cx - 80, cy - 60, 1.2, 0.5, 8, '天体A', '#f87171');
+    addBody(cx + 90, cy - 40, -0.8, 1.0, 7, '天体B', '#fbbf24');
+    addBody(cx, cy + 100, -0.4, -1.5, 9, '天体C', '#34d399');
+  },
+  'solar': () => {
+    clearBodies();
+    const cx = canvas.width / 2, cy = canvas.height / 2;
+    addBody(cx, cy, 0, 0, 100, '太陽', '#fbbf24');
+    addBody(cx + 80, cy, 0, 4.5, 0.5, '水星', '#a78bfa');
+    addBody(cx + 130, cy, 0, 3.5, 1.2, '金星', '#fb923c');
+    addBody(cx + 190, cy, 0, 2.9, 1.5, '地球', '#3b82f6');
+    addBody(cx + 260, cy, 0, 2.4, 0.8, '火星', '#f87171');
+  },
+  'binary': () => {
+    clearBodies();
+    const cx = canvas.width / 2, cy = canvas.height / 2;
+    addBody(cx - 70, cy, 0, -2.2, 20, '星A', '#f87171');
+    addBody(cx + 70, cy, 0, 2.2, 20, '星B', '#60a5fa');
+    addBody(cx, cy - 160, 3.0, 0, 0.3, '惑星', '#4ade80');
+  }
+};
+
+function clearBodies() {
+  sim.bodies = [];
+  energyHistory.ke = []; energyHistory.pe = []; energyHistory.total = [];
+  eCtx.clearRect(0, 0, eCanvas.width, eCanvas.height);
+  updateBodyList();
+}
+
+function updateBodyList() {
+  const list = document.getElementById('body-list');
+  if (sim.bodies.length === 0) {
+    list.innerHTML = '<div class="text-gray-600 text-xs">天体なし</div>';
+    return;
+  }
+  list.innerHTML = sim.bodies.map(b => `
+    <div class="flex justify-between items-center hover:bg-gray-800 px-1 py-0.5 rounded cursor-pointer"
+         data-id="${b.id}" title="クリックで削除">
+      <span class="flex items-center gap-1.5">
+        <span class="body-badge" style="background:${b.color}"></span>
+        <span class="text-gray-300">${b.name}</span>
+      </span>
+      <span class="text-gray-500">m=${b.mass.toFixed(1)}</span>
+    </div>
+  `).join('');
+  list.querySelectorAll('[data-id]').forEach(el => {
+    el.addEventListener('click', () => {
+      const id = parseInt(el.dataset.id);
+      sim.bodies = sim.bodies.filter(b => b.id !== id);
+      updateBodyList();
+    });
+  });
+}
+
+// ====== MOUSE / TOUCH ======
+function getEventPos(e) {
+  const r = canvas.getBoundingClientRect();
+  if (e.touches) {
+    return { x: e.touches[0].clientX - r.left, y: e.touches[0].clientY - r.top };
+  }
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+
+canvas.addEventListener('mousedown', startDrag);
+canvas.addEventListener('touchstart', startDrag, { passive: false });
+canvas.addEventListener('mousemove', onMove);
+canvas.addEventListener('touchmove', onMove, { passive: false });
+canvas.addEventListener('mouseup', endDrag);
+canvas.addEventListener('touchend', endDrag);
+canvas.addEventListener('mouseleave', () => { dragging = null; dragCurrent = null; document.getElementById('velocity-hint').classList.add('hidden'); });
+
+function startDrag(e) {
+  e.preventDefault();
+  const pos = getEventPos(e);
+  dragging = { sx: pos.x, sy: pos.y };
+  dragCurrent = { x: pos.x, y: pos.y };
+  document.getElementById('velocity-hint').classList.remove('hidden');
+  canvas.classList.add('dragging');
+}
+function onMove(e) {
+  e.preventDefault();
+  if (!dragging) return;
+  const pos = getEventPos(e);
+  dragCurrent = { x: pos.x, y: pos.y };
+}
+function endDrag(e) {
+  if (!dragging) return;
+  const pos = dragCurrent || dragging;
+  const r = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / r.width, scaleY = canvas.height / r.height;
+
+  const startW = toWorld(dragging.sx, dragging.sy);
+  const endW = toWorld(pos.x, pos.y);
+
+  const vx = (endW.x - startW.x) * 0.05;
+  const vy = (endW.y - startW.y) * 0.05;
+
+  addBody(startW.x, startW.y, vx, vy, newBodyMass);
+
+  dragging = null;
+  dragCurrent = null;
+  document.getElementById('velocity-hint').classList.add('hidden');
+  canvas.classList.remove('dragging');
+}
+
+// Zoom
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.1 : 0.9;
+  sim.zoom = Math.max(0.2, Math.min(8, sim.zoom * factor));
+}, { passive: false });
+
+// ====== CONTROLS ======
+document.getElementById('pause-btn').addEventListener('click', function() {
+  sim.paused = !sim.paused;
+  this.textContent = sim.paused ? '▶ 再開' : '⏸ 停止';
+  this.className = `flex-1 text-xs ${sim.paused ? 'bg-green-700 hover:bg-green-600' : 'bg-indigo-700 hover:bg-indigo-600'} text-white px-2 py-2 rounded-lg font-semibold`;
+});
+
+document.getElementById('reset-btn').addEventListener('click', () => {
+  clearBodies();
+  sim.zoom = 1; sim.panX = 0; sim.panY = 0;
+});
+
+document.querySelectorAll('.speed-btn').forEach(btn => {
+  btn.addEventListener('click', function() {
+    document.querySelectorAll('.speed-btn').forEach(b => { b.classList.remove('btn-active'); b.classList.remove('border-indigo-600'); b.classList.add('border-gray-600', 'bg-gray-800'); });
+    this.classList.add('btn-active'); this.classList.add('border-indigo-600'); this.classList.remove('border-gray-600', 'bg-gray-800');
+    sim.speed = parseFloat(this.dataset.speed);
+  });
+});
+
+document.querySelectorAll('.preset-btn').forEach(btn => {
+  btn.addEventListener('click', () => PRESETS[btn.dataset.preset]?.());
+});
+
+document.getElementById('g-slider').addEventListener('input', function() {
+  sim.G = parseFloat(this.value);
+  document.getElementById('g-val').textContent = sim.G.toFixed(1);
+});
+document.getElementById('mass-slider').addEventListener('input', function() {
+  newBodyMass = parseFloat(this.value);
+  document.getElementById('mass-val').textContent = newBodyMass.toFixed(1);
+});
+document.getElementById('trail-slider').addEventListener('input', function() {
+  sim.trailLen = parseInt(this.value);
+  document.getElementById('trail-val').textContent = this.value;
+});
+document.getElementById('merge-toggle').addEventListener('change', function() { sim.mergeEnabled = this.checked; });
+document.getElementById('trail-toggle').addEventListener('change', function() { sim.trailEnabled = this.checked; });
+document.getElementById('clear-graph-btn').addEventListener('click', () => {
+  energyHistory.ke = []; energyHistory.pe = []; energyHistory.total = [];
+  eCtx.clearRect(0, 0, eCanvas.width, eCanvas.height);
+});
+
+// Keyboard
+document.addEventListener('keydown', e => {
+  if (e.key === ' ') { e.preventDefault(); document.getElementById('pause-btn').click(); }
+  if (e.key === 'r' || e.key === 'R') document.getElementById('reset-btn').click();
+  if (e.key === '+' || e.key === '=') sim.zoom = Math.min(8, sim.zoom * 1.2);
+  if (e.key === '-') sim.zoom = Math.max(0.2, sim.zoom / 1.2);
+});
+
+// Canvas resize
+function resizeCanvas() {
+  const maxW = Math.min(700, window.innerWidth - 40);
+  canvas.style.maxWidth = maxW + 'px';
+  eCanvas.style.maxWidth = maxW + 'px';
+}
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+// Start with earth-moon preset
+PRESETS['earth-moon']();
+lastFpsTime = performance.now();
+requestAnimationFrame(t => { lastTime = t; gameLoop(t); });
+</script>
+</body>
+</html>
